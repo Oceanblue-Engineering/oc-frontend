@@ -130,7 +130,7 @@ export const VoucherContent: React.FC<VoucherContentProps> = ({
           </div>
           {receiptData.discountPercent > 0 && (
             <div className="voucher-summary-row">
-              <span>Discount ({receiptData.discountPercent}%)</span>
+              <span>Discount</span>
               <span>
                 -
                 {(
@@ -495,7 +495,7 @@ export const VoucherContent: React.FC<VoucherContentProps> = ({
             {discountAmount > 0 && (
               <div className="grid grid-cols-2 border-b border-slate-300 h-10 items-center">
                 <span className="text-center font-bold text-slate-700 border-r border-slate-300 h-full flex items-center justify-center">
-                  Discount ({receiptData.discountPercent}%)
+                  Discount
                 </span>
                 <span className="text-right pr-4 font-bold text-red-600 h-full flex items-center justify-end">
                   -{formatMoney(discountAmount)} {currency}
