@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { DollarSign, Trash2, Plus, Receipt } from "lucide-react";
+import { DollarSign, Pencil, Trash2, Plus, Receipt } from "lucide-react";
 import { toast } from "sonner";
 import { ProjectExpense } from "../../services/ProjectAnalytics/projectAnalytics.service";
 import { deleteExpense } from "../../services/Expense/deleteExpense";
@@ -21,11 +21,12 @@ import {
   TableEmpty,
 } from "../ui";
 
-interface ProjectExpensesTableProps {
+export interface ProjectExpensesTableProps {
   expenses: ProjectExpense[];
   isLoading?: boolean;
   onExpenseDeleted: () => void;
   onAddExpenseClick: () => void;
+  onEditExpense: (expense: ProjectExpense) => void;
   formatCurrency: (amount: number) => string;
 }
 
@@ -34,6 +35,7 @@ export const ProjectExpensesTable: React.FC<ProjectExpensesTableProps> = ({
   isLoading = false,
   onExpenseDeleted,
   onAddExpenseClick,
+  onEditExpense,
   formatCurrency,
 }) => {
   const { t } = useLanguage();
@@ -44,6 +46,9 @@ export const ProjectExpensesTable: React.FC<ProjectExpensesTableProps> = ({
 
   const adminData = JSON.parse(localStorage.getItem("adminData") || "{}");
   const userRole = adminData.role;
+  const canEdit = userRole === "owner" || userRole === "manager";
+  const canDelete = userRole === "owner";
+  const showActionsColumn = canEdit || canDelete;
 
   const totalAmount = expenses.reduce((sum, exp) => sum + exp.amount, 0);
 
@@ -126,20 +131,20 @@ export const ProjectExpensesTable: React.FC<ProjectExpensesTableProps> = ({
                 <TableHead>Notes</TableHead>
                 <TableHead>Recorded By</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
-                {userRole === "owner" && (
-                  <TableHead className="text-center w-20">Actions</TableHead>
+                {showActionsColumn && (
+                  <TableHead className="text-center w-24">Actions</TableHead>
                 )}
               </TableRow>
             </TableHeader>
             <TableBody>
               {isLoading ? (
                 <TableEmpty
-                  colSpan={userRole === "owner" ? 7 : 6}
+                  colSpan={showActionsColumn ? 7 : 6}
                   message={t("common.loading") || "Loading..."}
                 />
               ) : expenses.length === 0 ? (
                 <TableEmpty
-                  colSpan={userRole === "owner" ? 7 : 6}
+                  colSpan={showActionsColumn ? 7 : 6}
                   message={
                     t("projects.noProjectExpenses") ||
                     "No expenses recorded for this project"
@@ -162,6 +167,7 @@ export const ProjectExpensesTable: React.FC<ProjectExpensesTableProps> = ({
                     exp.category || exp.expenseType || "other";
                   const dateVal =
                     exp.date || exp.expenseDate || exp.createdAt || "";
+                  const displayNotes = exp.notes ?? exp.description ?? "";
 
                   return (
                     <TableRow key={exp._id}>
@@ -181,9 +187,9 @@ export const ProjectExpensesTable: React.FC<ProjectExpensesTableProps> = ({
 
                       <TableCell
                         className="text-xs text-slate-600 max-w-xs truncate"
-                        title={exp.notes || exp.description || ""}
+                        title={displayNotes}
                       >
-                        {exp.notes || exp.description || "-"}
+                        {displayNotes || "-"}
                       </TableCell>
 
                       <TableCell className="text-xs whitespace-nowrap">
@@ -210,17 +216,40 @@ export const ProjectExpensesTable: React.FC<ProjectExpensesTableProps> = ({
                         </span>
                       </TableCell>
 
-                      {userRole === "owner" && (
+                      {showActionsColumn && (
                         <TableCell className="text-center whitespace-nowrap">
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            onClick={() => setExpenseToDelete(exp)}
-                            className="text-red-500 hover:text-red-700 hover:bg-red-50"
-                            title="Delete expense"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </Button>
+                          <div className="flex items-center justify-center gap-1">
+                            {canEdit && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                onClick={() => onEditExpense(exp)}
+                                className="text-ocean-600 hover:text-ocean-700 hover:bg-ocean-50"
+                                title={
+                                  t("expenses.editExpense") || "Edit Expense"
+                                }
+                                aria-label={
+                                  t("expenses.editExpense") || "Edit Expense"
+                                }
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </Button>
+                            )}
+                            {canDelete && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                onClick={() => setExpenseToDelete(exp)}
+                                className="text-red-500 hover:text-red-700 hover:bg-red-50"
+                                title={t("common.delete") || "Delete"}
+                                aria-label={t("common.delete") || "Delete"}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </Button>
+                            )}
+                          </div>
                         </TableCell>
                       )}
                     </TableRow>

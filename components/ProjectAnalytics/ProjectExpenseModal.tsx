@@ -3,20 +3,94 @@ import { toast } from "sonner";
 import { ChevronDown, Plus } from "lucide-react";
 import { createExpense } from "../../services/Expense/createExpense";
 import {
+  updateExpense,
+  UpdateExpensePayload,
+} from "../../services/Expense/updateExpense";
+import {
   fetchLocationProfiles,
   LocationProfile,
 } from "../../services/Location/fetchLocationProfiles";
+import { ProjectExpense } from "../../services/ProjectAnalytics/projectAnalytics.service";
 import { useLanguage } from "../../context/LanguageContext";
 import { Modal, Button, Input } from "../ui";
 
-interface ProjectExpenseModalProps {
+export interface ProjectExpenseModalProps {
   isOpen: boolean;
   onClose: () => void;
   projectId: string;
   projectName?: string;
+  expense?: ProjectExpense | null;
   existingCategories?: string[];
   onExpenseCreated: () => void;
 }
+
+interface ExpenseFormState {
+  category: string;
+  amount: string;
+  date: string;
+  notes: string;
+  locationId: string;
+}
+
+const getTodayDateInput = (): string => new Date().toISOString().split("T")[0];
+
+const isValidDateInput = (value: string): boolean => {
+  const trimmed = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return false;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utcDate = new Date(Date.UTC(year, month - 1, day));
+
+  return (
+    utcDate.getUTCFullYear() === year &&
+    utcDate.getUTCMonth() === month - 1 &&
+    utcDate.getUTCDate() === day
+  );
+};
+
+const formatDateForInput = (rawDate?: string): string => {
+  if (!rawDate || !rawDate.trim()) return "";
+  const trimmed = rawDate.trim();
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return isValidDateInput(trimmed) ? trimmed : "";
+  }
+
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toISOString().split("T")[0];
+};
+
+const buildInitialFormState = (
+  expense?: ProjectExpense | null,
+  defaultLocationId = ""
+): ExpenseFormState => {
+  if (expense) {
+    return {
+      category: expense.category || expense.expenseType || "other",
+      amount:
+        typeof expense.amount === "number" && Number.isFinite(expense.amount)
+          ? String(expense.amount)
+          : "",
+      date: formatDateForInput(
+        expense.date || expense.expenseDate || expense.createdAt
+      ),
+      notes: expense.notes ?? expense.description ?? "",
+      locationId: "",
+    };
+  }
+
+  return {
+    category: "Materials",
+    amount: "",
+    date: getTodayDateInput(),
+    notes: "",
+    locationId: defaultLocationId,
+  };
+};
 
 const CATEGORY_PRESETS = [
   { value: "Materials", labelEn: "Materials", labelMy: "ပစ္စည်းဝယ်ယူစရိတ်" },
@@ -89,10 +163,13 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
   onClose,
   projectId,
   projectName,
+  expense = null,
   existingCategories = [],
   onExpenseCreated,
 }) => {
   const { t, language } = useLanguage();
+  const isEditMode = Boolean(expense);
+
   const [locations, setLocations] = useState<LocationProfile[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -101,34 +178,50 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
   const [categoryShowDropdown, setCategoryShowDropdown] = useState(false);
   const [customCategories, setCustomCategories] = useState<string[]>([]);
 
-  const [formData, setFormData] = useState({
-    category: "Materials",
-    amount: 0,
-    date: new Date().toISOString().split("T")[0],
-    notes: "",
-    locationId: "",
+  const [formData, setFormData] = useState<ExpenseFormState>(() =>
+    buildInitialFormState(expense)
+  );
+  const [initialEditValues, setInitialEditValues] = useState<{
+    date: string;
+    notes: string;
+  }>(() => {
+    const initial = buildInitialFormState(expense);
+    return { date: initial.date, notes: initial.notes };
   });
 
   useEffect(() => {
     if (isOpen) {
-      loadLocations();
+      const initial = buildInitialFormState(
+        expense,
+        expense ? "" : locations[0]?._id || ""
+      );
+      setFormData(initial);
+      setInitialEditValues({ date: initial.date, notes: initial.notes });
       setCustomCategories(getStoredCustomCategories());
       setCategoryInput("");
       setCategoryShowDropdown(false);
+
+      if (!expense) {
+        loadLocations();
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
+  }, [isOpen, expense]);
 
   const loadLocations = async () => {
     try {
       const response = await fetchLocationProfiles();
       if (response.success && response.data) {
         setLocations(response.data);
-        if (response.data.length > 0 && !formData.locationId) {
-          setFormData((prev) => ({
-            ...prev,
-            locationId: response.data[0]._id,
-          }));
+        if (response.data.length > 0) {
+          setFormData((prev) =>
+            prev.locationId
+              ? prev
+              : {
+                  ...prev,
+                  locationId: response.data[0]._id,
+                }
+          );
         }
       }
     } catch (error) {
@@ -165,7 +258,20 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
       });
     }
 
-    // 3. User's saved custom categories from localStorage
+    // 3. Selected expense's category (if custom and not yet in the list)
+    const expenseCategory = (
+      expense?.category ||
+      expense?.expenseType ||
+      ""
+    ).trim();
+    if (expenseCategory && !map.has(expenseCategory.toLowerCase())) {
+      map.set(expenseCategory.toLowerCase(), {
+        value: expenseCategory,
+        isCustom: true,
+      });
+    }
+
+    // 4. User's saved custom categories from localStorage
     customCategories.forEach((cat) => {
       const trimmed = cat.trim();
       if (trimmed && !map.has(trimmed.toLowerCase())) {
@@ -177,7 +283,7 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
     });
 
     return Array.from(map.values());
-  }, [existingCategories, customCategories]);
+  }, [existingCategories, expense, customCategories]);
 
   // Filtered categories based on user input
   const filteredCategories = useMemo(() => {
@@ -214,13 +320,7 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
   };
 
   const resetForm = () => {
-    setFormData({
-      category: "Materials",
-      amount: 0,
-      date: new Date().toISOString().split("T")[0],
-      notes: "",
-      locationId: locations[0]?._id || "",
-    });
+    setFormData(buildInitialFormState(null, locations[0]?._id || ""));
     setCategoryInput("");
     setCategoryShowDropdown(false);
   };
@@ -232,9 +332,17 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
 
-    const selectedCategory = (formData.category || "").trim();
-    if (!selectedCategory || formData.amount <= 0 || !formData.date) {
+    const selectedCategory = formData.category.trim();
+    const parsedAmount = Number(formData.amount);
+    const isAmountValid =
+      formData.amount.trim() !== "" &&
+      Number.isFinite(parsedAmount) &&
+      parsedAmount > 0;
+    const isDateValid = isValidDateInput(formData.date);
+
+    if (!selectedCategory || !isAmountValid || !isDateValid) {
       toast.error(
         t("expenses.fillRequiredFields") ||
           "Please fill in all required fields"
@@ -247,41 +355,77 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
       // Save custom category to localStorage for future suggestions
       saveCustomCategoryToStorage(selectedCategory);
 
-      const payload: any = {
-        category: selectedCategory,
-        amount: Number(formData.amount),
-        date: formData.date,
-        projectId: projectId,
-        notes: formData.notes ? formData.notes.trim() : undefined,
-      };
+      if (isEditMode && expense) {
+        const trimmedNotes = formData.notes.trim();
+        const payload: UpdateExpensePayload = {
+          category: selectedCategory,
+          amount: parsedAmount,
+          projectId,
+        };
 
-      if (formData.locationId || locations[0]?._id) {
-        payload.locationId = formData.locationId || locations[0]?._id;
-      }
+        if (formData.date !== initialEditValues.date) {
+          payload.date = formData.date;
+        }
 
-      const res = await createExpense(payload);
+        if (trimmedNotes !== initialEditValues.notes.trim()) {
+          payload.notes = trimmedNotes;
+        }
 
-      if (res.success) {
-        toast.success(
-          t("projects.expenseAddedSuccess") ||
-            "Project expense recorded successfully"
-        );
-        handleClose();
-        onExpenseCreated();
+        const res = await updateExpense(expense._id, payload);
+
+        if (res.success) {
+          toast.success(
+            t("expenses.expenseUpdated") || "Expense updated successfully!"
+          );
+          handleClose();
+          onExpenseCreated();
+        } else {
+          toast.error(
+            res.message ||
+              t("expenses.failedToUpdate") ||
+              "Failed to update expense"
+          );
+        }
       } else {
-        toast.error(
-          res.message ||
-            t("expenses.failedToCreate") ||
-            "Failed to record expense"
-        );
+        const resolvedLocationId = formData.locationId || locations[0]?._id;
+        const payload = {
+          category: selectedCategory,
+          amount: parsedAmount,
+          date: formData.date,
+          projectId,
+          notes: formData.notes ? formData.notes.trim() : undefined,
+          ...(resolvedLocationId ? { locationId: resolvedLocationId } : {}),
+        };
+
+        const res = await createExpense(payload);
+
+        if (res.success) {
+          toast.success(
+            t("projects.expenseAddedSuccess") ||
+              "Project expense recorded successfully"
+          );
+          handleClose();
+          onExpenseCreated();
+        } else {
+          toast.error(
+            res.message ||
+              t("expenses.failedToCreate") ||
+              "Failed to record expense"
+          );
+        }
       }
-    } catch (error: any) {
-      console.error("Error creating project expense:", error);
-      toast.error(
-        error.message ||
-          t("expenses.failedToCreate") ||
-          "Failed to record expense"
+    } catch (error: unknown) {
+      console.error(
+        isEditMode
+          ? "Error updating project expense:"
+          : "Error creating project expense:",
+        error
       );
+      const errorMessage = error instanceof Error ? error.message : "";
+      const fallbackMessage = isEditMode
+        ? t("expenses.failedToUpdate") || "Failed to update expense"
+        : t("expenses.failedToCreate") || "Failed to record expense";
+      toast.error(errorMessage || fallbackMessage);
     } finally {
       setIsSubmitting(false);
     }
@@ -290,10 +434,20 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
   return (
     <Modal
       isOpen={isOpen}
-      onClose={handleClose}
-      title={t("projects.addExpense") || "Add Project Expense"}
+      onClose={() => {
+        if (!isSubmitting) handleClose();
+      }}
+      title={
+        isEditMode
+          ? t("expenses.editExpense") || "Edit Expense"
+          : t("projects.addExpense") || "Add Project Expense"
+      }
       description={
-        projectName ? `Recording expense for: ${projectName}` : undefined
+        projectName
+          ? isEditMode
+            ? `Editing expense for: ${projectName}`
+            : `Recording expense for: ${projectName}`
+          : undefined
       }
       size="default"
     >
@@ -447,12 +601,12 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
             rightIcon={
               <span className="text-xs font-bold text-slate-400">MMK</span>
             }
-            value={formData.amount || ""}
+            value={formData.amount}
             onChange={(e) =>
-              setFormData({
-                ...formData,
-                amount: Number(e.target.value),
-              })
+              setFormData((prev) => ({
+                ...prev,
+                amount: e.target.value,
+              }))
             }
           />
         </div>
@@ -501,6 +655,7 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
             variant="outline"
             size="default"
             onClick={handleClose}
+            disabled={isSubmitting}
           >
             {t("common.cancel") || "Cancel"}
           </Button>
@@ -509,8 +664,11 @@ export const ProjectExpenseModal: React.FC<ProjectExpenseModalProps> = ({
             variant="default"
             size="default"
             isLoading={isSubmitting}
+            disabled={isSubmitting}
           >
-            {t("projects.addExpense") || "Record Expense"}
+            {isEditMode
+              ? t("common.save") || "Save"
+              : t("projects.addExpense") || "Record Expense"}
           </Button>
         </div>
       </form>

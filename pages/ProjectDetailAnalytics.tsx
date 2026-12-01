@@ -28,6 +28,7 @@ import {
   fetchProjectFinancialSummary,
   formatCurrency,
   formatPercentage,
+  ProjectExpense,
   ProjectFinancialSummary,
 } from "../services/ProjectAnalytics/projectAnalytics.service";
 import FinancialStatsCards from "../components/ProjectAnalytics/FinancialStatsCards";
@@ -94,6 +95,9 @@ const ProjectDetailAnalytics: React.FC = () => {
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editProject, setEditProject] = useState<Project | null>(null);
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [selectedExpense, setSelectedExpense] = useState<ProjectExpense | null>(
+    null
+  );
   const [tasks, setTasks] = useState<ProjectTask[]>([]);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<
@@ -246,6 +250,21 @@ const ProjectDetailAnalytics: React.FC = () => {
     }
   };
 
+  const handleOpenAddExpenseModal = () => {
+    setSelectedExpense(null);
+    setExpenseModalOpen(true);
+  };
+
+  const handleOpenEditExpenseModal = (expense: ProjectExpense) => {
+    setSelectedExpense(expense);
+    setExpenseModalOpen(true);
+  };
+
+  const handleCloseExpenseModal = () => {
+    setExpenseModalOpen(false);
+    setSelectedExpense(null);
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50/50">
@@ -348,7 +367,7 @@ const ProjectDetailAnalytics: React.FC = () => {
             <Button
               variant="default"
               size="default"
-              onClick={() => setExpenseModalOpen(true)}
+              onClick={handleOpenAddExpenseModal}
               leftIcon={<Plus className="w-4 h-4" />}
             >
               {t("projects.addExpense")}
@@ -647,7 +666,8 @@ const ProjectDetailAnalytics: React.FC = () => {
             expenses={expensesData?.expenses || []}
             isLoading={loading}
             onExpenseDeleted={() => loadData(false)}
-            onAddExpenseClick={() => setExpenseModalOpen(true)}
+            onAddExpenseClick={handleOpenAddExpenseModal}
+            onEditExpense={handleOpenEditExpenseModal}
             formatCurrency={(n) => formatCurrency(n, language)}
           />
         </div>
@@ -1076,24 +1096,28 @@ const ProjectDetailAnalytics: React.FC = () => {
         />
       )}
 
-      {/* Add Expense Modal */}
+      {/* Add / Edit Expense Modal */}
       {expenseModalOpen && id && (
         <ProjectExpenseModal
+          key={selectedExpense ? `edit-${selectedExpense._id}` : "add-expense"}
           isOpen={expenseModalOpen}
           projectId={id}
           projectName={project.siteName}
+          expense={selectedExpense}
           existingCategories={
             expensesData?.expenses
               ? (Array.from(
                   new Set(
                     expensesData.expenses
-                      .map((e: any) => e.category || e.expenseType)
-                      .filter(Boolean)
+                      .map((e: ProjectExpense) => e.category || e.expenseType)
+                      .filter((cat: string | undefined): cat is string =>
+                        Boolean(cat)
+                      )
                   )
                 ) as string[])
               : []
           }
-          onClose={() => setExpenseModalOpen(false)}
+          onClose={handleCloseExpenseModal}
           onExpenseCreated={() => loadData(false)}
         />
       )}
