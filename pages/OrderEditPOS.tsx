@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -42,6 +42,10 @@ import {
   UpdateEntireOrderPayload,
 } from "../services/Order/updateEntireOrder";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
+import {
+  CheckoutCreditPersonPicker,
+  CheckoutCreditPersonSummary,
+} from "../components/Orders/CheckoutCreditPersonPicker";
 
 // Payment methods
 enum PaymentMethod {
@@ -147,6 +151,11 @@ export const OrderEditPOS: React.FC = () => {
   const [creditPersonas, setCreditPersonas] = useState<CreditPersona[]>([]);
   const [selectedCreditPersonId, setSelectedCreditPersonId] =
     useState<string>("");
+  const [initialCustomerDisplay, setInitialCustomerDisplay] =
+    useState<CheckoutCreditPersonSummary | null>(null);
+  const locallyCreatedCreditPersonasRef = useRef<CreditPersona[]>([]);
+  const blacklistedCreditPersonIdsRef = useRef<Set<string>>(new Set());
+  const orderLoadVersionRef = useRef(0);
   const [showAddCreditPersonModal, setShowAddCreditPersonModal] =
     useState(false);
   const [newCreditPersonName, setNewCreditPersonName] = useState("");
@@ -208,7 +217,10 @@ export const OrderEditPOS: React.FC = () => {
   }, [id]);
 
   const loadOrderAndDependencies = async (orderId: string) => {
+    const loadVersion = ++orderLoadVersionRef.current;
     setLoading(true);
+    locallyCreatedCreditPersonasRef.current = [];
+    blacklistedCreditPersonIdsRef.current = new Set();
     try {
       // 1. Fetch Order Details
       const orderRes = await fetchOrderById(orderId);
@@ -284,6 +296,19 @@ export const OrderEditPOS: React.FC = () => {
           typeof ord.creditPersonId === "object" ? ord.creditPersonId : null;
         const cpId = cp ? cp._id : ord.creditPersonId;
         setSelectedCreditPersonId(cpId || "");
+        if (cp && cp._id) {
+          setInitialCustomerDisplay({
+            _id: cp._id,
+            name: cp.name || "",
+            phone: cp.phone || "",
+            address: cp.address,
+          });
+        } else {
+          setInitialCustomerDisplay(null);
+        }
+      } else {
+        setSelectedCreditPersonId("");
+        setInitialCustomerDisplay(null);
       }
 
       // 2. Fetch categories
@@ -300,18 +325,27 @@ export const OrderEditPOS: React.FC = () => {
         })
         .catch(console.error);
 
-      // 4. Fetch credit personas with existing customer preservation
+      // 4. Fetch active (non-blacklisted) credit personas for search results
+      // Reconcile against locally created customers in case this response arrives late
       fetchCreditPersonas()
         .then((res) => {
+          if (loadVersion !== orderLoadVersionRef.current) return;
           if (res.success && res.data) {
-            const list = res.data.filter((p) => !p.blacklist);
-            if (ord.creditPersonId && typeof ord.creditPersonId === "object") {
-              const currentCp = ord.creditPersonId as any;
-              if (currentCp._id && !list.some((p) => p._id === currentCp._id)) {
-                list.unshift(currentCp);
-              }
-            }
-            setCreditPersonas(list);
+            const serverIds = new Set(res.data.map((p) => p._id));
+            const nextBlacklistedIds = new Set(
+              res.data.filter((p) => p.blacklist).map((p) => p._id)
+            );
+            blacklistedCreditPersonIdsRef.current = nextBlacklistedIds;
+
+            const activeServerList = res.data.filter((p) => !p.blacklist);
+            const missingLocallyCreated =
+              locallyCreatedCreditPersonasRef.current.filter(
+                (local) =>
+                  !local.blacklist &&
+                  !nextBlacklistedIds.has(local._id) &&
+                  !serverIds.has(local._id)
+              );
+            setCreditPersonas([...missingLocallyCreated, ...activeServerList]);
           }
         })
         .catch(console.error);
@@ -659,9 +693,13 @@ export const OrderEditPOS: React.FC = () => {
           result.data?.orderNumber || order?.orderNumber || `INV-${Date.now()}`;
         const updatedCp =
           creditPersonas.find((cp) => cp._id === selectedCreditPersonId) ||
+          (initialCustomerDisplay &&
+          initialCustomerDisplay._id === selectedCreditPersonId
+            ? initialCustomerDisplay
+            : null) ||
           (result.data?.creditPersonId &&
           typeof result.data.creditPersonId === "object"
-            ? (result.data.creditPersonId as any)
+            ? (result.data.creditPersonId as CheckoutCreditPersonSummary)
             : null);
 
         const receiptData = {
@@ -721,6 +759,7 @@ export const OrderEditPOS: React.FC = () => {
       return;
     }
 
+    const createLoadVersion = orderLoadVersionRef.current;
     setIsAddingCreditPerson(true);
     try {
       const res = await createCreditPersona({
@@ -729,10 +768,40 @@ export const OrderEditPOS: React.FC = () => {
         address: newCreditPersonAddress.trim(),
       });
 
+      if (createLoadVersion !== orderLoadVersionRef.current) return;
+
       if (res.success && res.data) {
+        const createdPersona = res.data;
+        const isBlocked =
+          Boolean(createdPersona.blacklist) ||
+          blacklistedCreditPersonIdsRef.current.has(createdPersona._id);
+
+        if (isBlocked) {
+          toast.error(
+            isMy
+              ? "ဤဖောက်သည်သည် Blacklist စာရင်းဝင်ထားသဖြင့် ရွေးချယ်၍မရပါ"
+              : "This customer is blacklisted and cannot be selected"
+          );
+          setShowAddCreditPersonModal(false);
+          setNewCreditPersonName("");
+          setNewCreditPersonPhone("");
+          setNewCreditPersonAddress("");
+          return;
+        }
+
         toast.success("Customer added successfully");
-        setCreditPersonas((prev) => [res.data, ...prev]);
-        setSelectedCreditPersonId(res.data._id);
+        locallyCreatedCreditPersonasRef.current = [
+          createdPersona,
+          ...locallyCreatedCreditPersonasRef.current.filter(
+            (cp) => cp._id !== createdPersona._id
+          ),
+        ];
+        setCreditPersonas((prev) =>
+          prev.some((cp) => cp._id === createdPersona._id)
+            ? prev
+            : [createdPersona, ...prev]
+        );
+        setSelectedCreditPersonId(createdPersona._id);
         setShowAddCreditPersonModal(false);
         setNewCreditPersonName("");
         setNewCreditPersonPhone("");
@@ -1187,27 +1256,24 @@ export const OrderEditPOS: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-500 mb-1.5">
                   Customer (Optional)
                 </label>
-                <div className="flex gap-2">
-                  <div className="relative flex-1">
-                    <User className="absolute left-3 top-2.5 h-4 w-4 text-slate-400 pointer-events-none" />
-                    <select
-                      className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-slate-800 outline-none bg-white"
-                      value={selectedCreditPersonId}
-                      onChange={(e) => setSelectedCreditPersonId(e.target.value)}
-                    >
-                      <option value="">-- No customer / Walk-in --</option>
-                      {creditPersonas.map((cp) => (
-                        <option key={cp._id} value={cp._id}>
-                          {cp.name} - {cp.phone}
-                          {cp.address ? ` (${cp.address})` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                <div className="flex items-start gap-2">
+                  <CheckoutCreditPersonPicker
+                    creditPersonas={creditPersonas}
+                    selectedId={selectedCreditPersonId}
+                    onSelect={setSelectedCreditPersonId}
+                    selectedPersonDisplay={initialCustomerDisplay}
+                    placeholder="-- No customer / Walk-in --"
+                    searchPlaceholder={t("pos.searchCreditPersonPlaceholder")}
+                    emptyListMessage={t("pos.noCreditPersons")}
+                    noMatchesMessage={t("pos.noMatchingCreditPersons")}
+                    clearLabel={t("pos.clearCreditPerson")}
+                    ariaLabel="Customer (Optional)"
+                    forceClose={showAddCreditPersonModal}
+                  />
                   <button
                     type="button"
                     onClick={() => setShowAddCreditPersonModal(true)}
-                    className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                    className="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>New</span>

@@ -41,6 +41,7 @@ import {
 } from "../services/Township/fetchTownships";
 import { deviceDetect } from "react-device-detect";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
+import { CheckoutCreditPersonPicker } from "../components/Orders/CheckoutCreditPersonPicker";
 
 // Payment methods
 enum PaymentMethod {
@@ -223,13 +224,18 @@ export const POS: React.FC = () => {
     }
   };
 
-  const loadCreditPersonas = async () => {
+  const loadCreditPersonas = async (fallbackPersona?: CreditPersona) => {
     try {
       const cpResponse = await fetchCreditPersonas();
-      // console.log("Credit personas response:", cpResponse);
       if (cpResponse.success && cpResponse.data) {
         const activePersonas = cpResponse.data.filter((p) => !p.blacklist);
-        // console.log("Active credit personas:", activePersonas);
+        if (
+          fallbackPersona &&
+          !fallbackPersona.blacklist &&
+          !activePersonas.some((p) => p._id === fallbackPersona._id)
+        ) {
+          activePersonas.unshift(fallbackPersona);
+        }
         setCreditPersonas(activePersonas);
       }
     } catch (error) {
@@ -1431,29 +1437,19 @@ export const POS: React.FC = () => {
                 <label className="block text-sm font-semibold text-slate-500 mb-1.5">
                   {t("pos.selectCreditPerson")}
                 </label>
-                <div className="flex gap-2">
-                  <div className="relative flex-1">
-                    <User className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                    <select
-                      className="w-full pl-9 pr-4 py-2.5 border border-ocean-200 rounded-xl text-sm focus:ring-2 focus:ring-[#27272a] focus:border-transparent outline-none bg-ocean-50/20 transition-all"
-                      value={selectedCreditPersonId}
-                      onChange={(e) =>
-                        setSelectedCreditPersonId(e.target.value)
-                      }
-                    >
-                      <option value="">
-                        {creditPersonas.length === 0
-                          ? `-- ${t("pos.noCreditPersons")} --`
-                          : `-- ${t("pos.selectCreditPersonOptional")} --`}
-                      </option>
-                      {creditPersonas.map((persona) => (
-                        <option key={persona._id} value={persona._id}>
-                          {persona.name} - {persona.phone}
-                          {persona.address ? ` - ${persona.address}` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                <div className="flex items-start gap-2">
+                  <CheckoutCreditPersonPicker
+                    creditPersonas={creditPersonas}
+                    selectedId={selectedCreditPersonId}
+                    onSelect={setSelectedCreditPersonId}
+                    placeholder={t("pos.selectCreditPersonOptional")}
+                    searchPlaceholder={t("pos.searchCreditPersonPlaceholder")}
+                    emptyListMessage={t("pos.noCreditPersons")}
+                    noMatchesMessage={t("pos.noMatchingCreditPersons")}
+                    clearLabel={t("pos.clearCreditPerson")}
+                    ariaLabel={t("pos.selectCreditPerson")}
+                    forceClose={showAddCreditPersonModal}
+                  />
                   <button
                     type="button"
                     onClick={() => {
@@ -1462,7 +1458,7 @@ export const POS: React.FC = () => {
                       setNewCreditPersonAddress("");
                       setShowAddCreditPersonModal(true);
                     }}
-                    className="px-4 py-2 bg-[#27272a] hover:bg-[#27272a]/90 text-white rounded-full transition-all shadow-md shadow-ocean-600/10 flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap cursor-pointer"
+                    className="px-4 py-2.5 bg-[#27272a] hover:bg-[#27272a]/90 text-white rounded-full transition-all shadow-md shadow-ocean-600/10 flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap cursor-pointer shrink-0"
                   >
                     <Plus className="w-4 h-4" />
                     {t("pos.addCreditPerson")}
@@ -1996,9 +1992,15 @@ export const POS: React.FC = () => {
                     });
                     if (result.success && result.data) {
                       toast.success(t("credits.profileCreated"));
-                      await loadCreditPersonas();
-                      setSelectedCreditPersonId(result.data._id);
+                      const createdPersona = result.data;
+                      setCreditPersonas((prev) =>
+                        prev.some((cp) => cp._id === createdPersona._id)
+                          ? prev
+                          : [createdPersona, ...prev]
+                      );
+                      setSelectedCreditPersonId(createdPersona._id);
                       setShowAddCreditPersonModal(false);
+                      await loadCreditPersonas(createdPersona);
                     } else {
                       toast.error(
                         result.message || t("credits.failedToCreate"),
